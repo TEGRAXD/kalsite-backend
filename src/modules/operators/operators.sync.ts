@@ -624,6 +624,129 @@ export async function ensureFullArtCached(
   }
 }
 
+async function downloadFullArtToLocal(
+  filename: string,
+  forceRedownload = false,
+): Promise<"downloaded" | "skipped" | "failed"> {
+  if (!/^char_[a-z0-9_]+_[12]\.png$/i.test(filename)) {
+    return "failed";
+  }
+
+  const targetPath = join(ART_UPLOADS_DIR, filename);
+  if (!forceRedownload && (await fileExistsNonEmpty(targetPath))) {
+    return "skipped";
+  }
+
+  try {
+    const res = await fetch(`${ARKNIGHTS_RESOURCE_BASE}/charpack/${filename}`, {
+      headers: { "User-Agent": "kalsite-operator-sync" },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) return "failed";
+    const bytes = await res.arrayBuffer();
+    if (bytes.byteLength === 0) return "failed";
+    await Bun.write(targetPath, bytes);
+    return "downloaded";
+  } catch {
+    return "failed";
+  }
+}
+
+export interface FullArtSyncSummary {
+  total: number;
+  downloaded: number;
+  skipped: number;
+  failed: number;
+  durationMs: number;
+}
+
+let activeArtSyncPromise: Promise<FullArtSyncSummary> | null = null;
+
+export function syncAllOperatorFullArt(options?: {
+  forceRedownload?: boolean;
+  concurrency?: number;
+}): Promise<FullArtSyncSummary> {
+  if (activeArtSyncPromise) {
+    return activeArtSyncPromise;
+  }
+
+  activeArtSyncPromise = runSyncAllOperatorFullArt(options).finally(() => {
+    activeArtSyncPromise = null;
+  });
+  return activeArtSyncPromise;
+}
+
+async function runSyncAllOperatorFullArt(options?: {
+  forceRedownload?: boolean;
+  concurrency?: number;
+}): Promise<FullArtSyncSummary> {
+  const startedAt = Date.now();
+  const forceRedownload = Boolean(options?.forceRedownload);
+  const concurrency = Math.max(1, Math.min(options?.concurrency ?? 12, 24));
+
+  await mkdir(ART_UPLOADS_DIR, { recursive: true });
+
+  const rows = await db
+    .select({
+      e1ImageUrl: operators.e1ImageUrl,
+      e2ImageUrl: operators.e2ImageUrl,
+    })
+    .from(operators)
+    .where(eq(operators.isEnabled, true));
+
+  const filenames: string[] = [];
+  for (const row of rows) {
+    for (const url of [row.e1ImageUrl, row.e2ImageUrl]) {
+      if (!url) continue;
+      const match = url.match(/\/uploads\/art\/(char_[a-z0-9_]+_[12]\.png)$/i);
+      if (match?.[1]) {
+        filenames.push(match[1]);
+      }
+    }
+  }
+
+  console.log(
+    `[operators:art] Syncing ${filenames.length} E1/E2 full art files into uploads/art/ (skipping cached)...`,
+  );
+
+  let downloaded = 0;
+  let skipped = 0;
+  let failed = 0;
+
+  for (let i = 0; i < filenames.length; i += concurrency) {
+    const chunk = filenames.slice(i, i + concurrency);
+    const results = await Promise.all(
+      chunk.map((fn) => downloadFullArtToLocal(fn, forceRedownload)),
+    );
+    for (const r of results) {
+      if (r === "downloaded") downloaded++;
+      else if (r === "skipped") skipped++;
+      else failed++;
+    }
+
+    const done = Math.min(i + chunk.length, filenames.length);
+    if (done === filenames.length || done % 96 < concurrency) {
+      console.log(
+        `[operators:art] Progress: ${done}/${filenames.length} (${downloaded} downloaded, ${skipped} cached, ${failed} failed)`,
+      );
+    }
+  }
+
+  const summary: FullArtSyncSummary = {
+    total: filenames.length,
+    downloaded,
+    skipped,
+    failed,
+    durationMs: Date.now() - startedAt,
+  };
+
+  console.log(
+    `[operators:art] Done in ${summary.durationMs}ms: ${summary.downloaded} downloaded, ${summary.skipped} cached, ${summary.failed} failed.`,
+  );
+
+  return summary;
+}
+
 export async function downloadOperatorImageToLocal(
   remoteUrl: string,
   filename: string,

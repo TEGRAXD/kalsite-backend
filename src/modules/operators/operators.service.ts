@@ -11,6 +11,7 @@ import {
   downloadOperatorImageToLocal,
   saveManualOperatorImage,
   slugifyOperatorName,
+  syncAllOperatorFullArt,
   syncOperatorsFromGitHub,
 } from "./operators.sync";
 
@@ -30,7 +31,14 @@ export const OperatorsService = {
   },
 
   async syncFromGitHub(options?: { forceRedownloadImages?: boolean }) {
-    return syncOperatorsFromGitHub(options);
+    const summary = await syncOperatorsFromGitHub(options);
+    // Warm any missing E1/E2 full splash art in the background without blocking HTTP response
+    void syncAllOperatorFullArt({
+      forceRedownload: options?.forceRedownloadImages,
+    }).catch((err) => {
+      console.warn("[operators:art] Background full art sync failed:", err);
+    });
+    return summary;
   },
 
   async createManual(input: CreateOperatorInput, imageFile?: File | null) {

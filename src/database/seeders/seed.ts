@@ -1,6 +1,9 @@
 import "dotenv/config";
 import { db, pool, ROLE_IDS, roles } from "../index";
-import { syncOperatorsFromGitHub } from "../../modules/operators/operators.sync";
+import {
+  syncAllOperatorFullArt,
+  syncOperatorsFromGitHub,
+} from "../../modules/operators/operators.sync";
 
 async function seedDefaultRoles() {
   await db
@@ -28,6 +31,7 @@ async function seedDefaultRoles() {
 async function runSeed() {
   await seedDefaultRoles();
   await syncOperatorsFromGitHub();
+  await syncAllOperatorFullArt();
 }
 
 runSeed()

@@ -12,6 +12,7 @@
     "db:migrate": "bun src/database/migrate.ts",
     "db:push": "drizzle-kit push",
     "db:seed": "bun src/database/seeders/seed.ts",
+    "db:sync-art": "bun src/database/seeders/sync-art.ts",
     "db:setup": "bun run db:migrate && bun run db:seed",
     "db:studio": "drizzle-kit studio"
   },

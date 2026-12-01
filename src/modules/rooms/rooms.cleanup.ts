@@ -1,3 +1,5 @@
+import { and, eq } from "drizzle-orm";
+import { db, games } from "../../database";
 import { realtimeHub } from "../../websocket/hub";
 import { gameEngine } from "../game/game.engine";
 import { RoomsRepository } from "./rooms.repository";
@@ -82,6 +84,11 @@ class RoomCleanupManager {
       message: "Room was closed due to inactivity.",
     });
     gameEngine.cleanupRoom(roomId);
+    // Finalize any still-active match rows before deleting the room (games.room_id becomes NULL)
+    await db
+      .update(games)
+      .set({ status: "ended", endedAt: new Date() })
+      .where(and(eq(games.roomId, roomId), eq(games.status, "active")));
     await RoomsRepository.deleteRoom(roomId);
     realtimeHub.broadcastRoomListUpdated();
     console.log(`[rooms:cleanup] Deleted room ${roomId} (${reason})`);

@@ -5,7 +5,12 @@ import { gameEngine } from "../modules/game/game.engine";
 import { roomCleanup } from "../modules/rooms/rooms.cleanup";
 import { RoomsRepository } from "../modules/rooms/rooms.repository";
 import { RoomsService } from "../modules/rooms/rooms.service";
-import { chatLimiter, guessLimiter } from "../utils/rate-limit";
+import {
+  chatLimiter,
+  guessLimiter,
+  passLimiter,
+  reactionLimiter,
+} from "../utils/rate-limit";
 import { wsClientEventSchema } from "./events";
 import { realtimeHub, type WsSocketData } from "./hub";
 
@@ -148,6 +153,24 @@ export const websocketHandler: WebSocketHandler<WsSocketData> = {
           break;
         }
 
+        case "room:role": {
+          await RoomsService.switchMemberRole(
+            {
+              id: ws.data.userId,
+              discordId: "",
+              username: ws.data.username,
+              globalName: ws.data.globalName,
+              avatar: ws.data.avatar,
+              roleId: ws.data.roleId,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+            roomId,
+            msg.payload.role,
+          );
+          break;
+        }
+
         case "room:ready": {
           await RoomsService.toggleReady(
             {
@@ -234,7 +257,7 @@ export const websocketHandler: WebSocketHandler<WsSocketData> = {
         }
 
         case "game:reaction": {
-          const check = chatLimiter.consume(`${ws.data.userId}:reaction`);
+          const check = reactionLimiter.consume(`${ws.data.userId}:reaction`);
           if (!check.allowed) return;
           await gameEngine.handleReaction(
             roomId,
@@ -262,6 +285,13 @@ export const websocketHandler: WebSocketHandler<WsSocketData> = {
         }
 
         case "game:pass": {
+          const check = passLimiter.consume(`${ws.data.userId}:pass`);
+          if (!check.allowed) {
+            realtimeHub.send(ws, "ws:error", {
+              message: "Please wait a few seconds before passing again.",
+            });
+            return;
+          }
           await gameEngine.handlePass(
             roomId,
             { userId: ws.data.userId, displayName },

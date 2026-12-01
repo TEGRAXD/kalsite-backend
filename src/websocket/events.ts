@@ -28,6 +28,12 @@ export const wsClientEventSchema = z.discriminatedUnion("event", [
     }),
   }),
   z.object({
+    event: z.literal("room:role"),
+    payload: z.object({
+      role: z.enum(["player", "spectator"]),
+    }),
+  }),
+  z.object({
     event: z.literal("room:chat"),
     payload: z.object({
       message: z.string().trim().min(1).max(400),

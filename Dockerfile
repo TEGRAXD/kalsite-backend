@@ -35,7 +35,7 @@ COPY --from=builder /usr/src/kalsite-backend/src ./src
 COPY --from=builder /usr/src/kalsite-backend/node_modules ./node_modules
 
 # Ensure local asset upload directories exist
-RUN mkdir -p uploads/operators uploads/factions
+RUN mkdir -p uploads/operators uploads/factions uploads/art
 
 EXPOSE 5000
 

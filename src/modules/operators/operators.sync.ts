@@ -16,6 +16,11 @@ export const FACTION_UPLOADS_DIR = resolve(
   "../../../uploads/factions",
 );
 
+export const ART_UPLOADS_DIR = resolve(
+  __dirname,
+  "../../../uploads/art",
+);
+
 const CAMPLOGO_FILENAME_OVERRIDES: Record<string, string> = {
   laterano: "logo_Laterano.png",
   leithanien: "logo_Leithanien.png",
@@ -89,10 +94,76 @@ const RACE_MAP: Record<string, string> = {
   不明: "Unknown",
 };
 
+const POSITION_MAP: Record<string, string> = {
+  MELEE: "Melee",
+  RANGED: "Ranged",
+};
+
+const TAG_MAP: Record<string, string> = {
+  支援机械: "Robot",
+  治疗: "Healing",
+  支援: "Support",
+  爆发: "Nuker",
+  控场: "Crowd-Control",
+  防护: "Defense",
+  元素: "Elemental",
+  削弱: "Debuff",
+  费用回复: "DP-Recovery",
+  新手: "Starter",
+  输出: "DPS",
+  生存: "Survival",
+  群攻: "AoE",
+  减速: "Slow",
+  召唤: "Summon",
+  快速复活: "Fast-Redeploy",
+  位移: "Shift",
+  高空: "Aerial",
+};
+
+const BIRTHPLACE_MAP: Record<string, string> = {
+  东国: "Higashi",
+  玻利瓦尔: "Bolivar",
+  卡西米尔: "Kazimierz",
+  雷姆必拓: "Rim Billiton",
+  维多利亚: "Victoria",
+  莱塔尼亚: "Leithanien",
+  谢拉格: "Kjerag",
+  拉特兰: "Laterano",
+  哥伦比亚: "Columbia",
+  萨尔贡: "Sargon",
+  卡兹戴尔: "Kazdel",
+  乌萨斯: "Ursus",
+  米诺斯: "Minos",
+  瓦伊凡: "Vouivre",
+  阿戈尔: "Aegir",
+  阿戈尔地区: "Aegir",
+  萨米: "Sami",
+  叙拉古: "Siracusa",
+  炎: "Yan",
+  龙门: "Lungmen",
+  汐斯塔: "Siesta",
+  "汐斯塔（独立城邦）": "Siesta",
+  伊比利亚: "Iberia",
+  罗德岛: "Rhodes Island",
+  杜林: "Durin",
+  "北方大陆（自称）": "Northern Continent",
+  "东方大陆（自称）": "Eastern Continent",
+  "伊兹甘达（自称）": "Izganda",
+  泰拉东部某处灌木林: "Eastern Terra",
+  未公开: "Undisclosed",
+  因经纪公司要求不公开: "Undisclosed",
+  不明: "Unknown",
+  未知: "Unknown",
+  未录入: "Unknown",
+};
+
 interface HandbookOperatorMeta {
   releaseOrder: number;
   gender: string | null;
   race: string | null;
+  infectionStatus: string | null;
+  birthplace: string | null;
+  height: number | null;
 }
 
 function parseHandbookGender(story: string): string | null {
@@ -112,6 +183,32 @@ function parseHandbookRace(story: string): string | null {
     return "Robot";
   }
   return null;
+}
+
+function parseHandbookInfection(story: string): string | null {
+  const match = story.match(/【矿石病感染情况】\s*([^\n\r]+)/);
+  if (!match) return null;
+  const raw = match[1]!.trim();
+  if (raw.includes("非感染者")) return "Non-Infected";
+  if (raw.includes("感染者")) return "Infected";
+  if (raw.includes("未公开") || raw.includes("涂改")) return "Undisclosed";
+  return "Unknown";
+}
+
+function parseHandbookBirthplace(story: string): string | null {
+  const match = story.match(/【(?:出身地|产地)】\s*([^\n\r]+)/);
+  if (!match) return null;
+  const raw = match[1]!.trim();
+  return BIRTHPLACE_MAP[raw] ?? raw.slice(0, 80);
+}
+
+function parseHandbookHeight(story: string): number | null {
+  const match = story.match(/【(?:身高|高度)】\s*([^\n\r]+)/);
+  if (!match) return null;
+  const numMatch = match[1]!.match(/(\d+(?:\.\d+)?)\s*cm/i);
+  if (!numMatch) return null;
+  const val = Math.round(Number(numMatch[1]));
+  return Number.isFinite(val) && val > 0 ? val : null;
 }
 
 async function fetchHandbookMetaMap(): Promise<
@@ -142,11 +239,51 @@ async function fetchHandbookMetaMap(): Promise<
         releaseOrder: idx + 1,
         gender: parseHandbookGender(story),
         race: parseHandbookRace(story),
+        infectionStatus: parseHandbookInfection(story),
+        birthplace: parseHandbookBirthplace(story),
+        height: parseHandbookHeight(story),
       };
     });
     return map;
   } catch (err) {
     console.warn("[operators:sync] handbook_info_table fetch skipped:", err);
+    return {};
+  }
+}
+
+async function fetchDefaultIllustratorMap(): Promise<Record<string, string>> {
+  const url = `${ARKNIGHTS_RESOURCE_BASE}/gamedata/excel/skin_table.json`;
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "kalsite-operator-sync" },
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) return {};
+    const data = (await res.json()) as {
+      charSkins?: Record<
+        string,
+        {
+          charId?: string;
+          displaySkin?: {
+            drawerList?: string[] | null;
+          } | null;
+        }
+      >;
+    };
+    const map: Record<string, string> = {};
+    for (const [skinId, skin] of Object.entries(data.charSkins ?? {})) {
+      if (!skinId.endsWith("#1")) continue;
+      const charId = skin.charId || skinId.slice(0, -2);
+      const drawers = (skin.displaySkin?.drawerList ?? [])
+        .map((d) => d.trim())
+        .filter(Boolean);
+      if (drawers.length > 0) {
+        map[charId] = drawers.join(", ").slice(0, 120);
+      }
+    }
+    return map;
+  } catch (err) {
+    console.warn("[operators:sync] skin_table fetch skipped:", err);
     return {};
   }
 }
@@ -183,6 +320,16 @@ interface RawCharacter {
   rarity: number | string;
   profession: string;
   subProfessionId: string;
+  position?: string | null;
+  tagList?: string[] | null;
+  phases?: Array<{
+    attributesKeyFrames?: Array<{
+      data?: {
+        cost?: number;
+        blockCnt?: number;
+      };
+    }>;
+  }> | null;
   isNotObtainable: boolean;
   nationId?: string | null;
   groupId?: string | null;
@@ -449,6 +596,34 @@ async function downloadFactionLogoToLocal(
   return null;
 }
 
+export async function ensureFullArtCached(
+  filename: string,
+): Promise<string | null> {
+  if (!/^char_[a-z0-9_]+_[12]\.png$/i.test(filename)) {
+    return null;
+  }
+
+  await mkdir(ART_UPLOADS_DIR, { recursive: true });
+  const targetPath = join(ART_UPLOADS_DIR, filename);
+
+  if (await fileExistsNonEmpty(targetPath)) {
+    return targetPath;
+  }
+
+  try {
+    const res = await fetch(`${ARKNIGHTS_RESOURCE_BASE}/charpack/${filename}`, {
+      headers: { "User-Agent": "kalsite-operator-sync" },
+    });
+    if (!res.ok) return null;
+    const bytes = await res.arrayBuffer();
+    if (bytes.byteLength === 0) return null;
+    await Bun.write(targetPath, bytes);
+    return targetPath;
+  } catch {
+    return null;
+  }
+}
+
 export async function downloadOperatorImageToLocal(
   remoteUrl: string,
   filename: string,
@@ -514,12 +689,13 @@ async function runSyncOperatorsFromGitHub(options?: {
   const charTableUrl = `${ARKNIGHTS_RESOURCE_BASE}/gamedata/excel/character_table.json`;
   console.log(`[operators:sync] Fetching ${charTableUrl}...`);
 
-  const [res, handbookMetaMap, teamMap] = await Promise.all([
+  const [res, handbookMetaMap, teamMap, illustratorMap] = await Promise.all([
     fetch(charTableUrl, {
       headers: { "User-Agent": "kalsite-operator-sync" },
     }),
     fetchHandbookMetaMap(),
     fetchHandbookTeamMap(),
+    fetchDefaultIllustratorMap(),
   ]);
   if (!res.ok) {
     throw new Error(
@@ -537,6 +713,7 @@ async function runSyncOperatorsFromGitHub(options?: {
 
   await mkdir(OPERATOR_UPLOADS_DIR, { recursive: true });
   await mkdir(FACTION_UPLOADS_DIR, { recursive: true });
+  await mkdir(ART_UPLOADS_DIR, { recursive: true });
 
   const uniquePowerIds = Array.from(
     new Set(
@@ -596,22 +773,62 @@ async function runSyncOperatorsFromGitHub(options?: {
       powerId && powerId !== "none" ? (factionLogoMap[powerId] ?? null) : null;
 
     const filename = `${charId}.png`;
+    const rarity = parseRarity(char.rarity);
+    const position = char.position
+      ? (POSITION_MAP[char.position] ?? char.position.slice(0, 20))
+      : null;
+    const tags = Array.from(
+      new Set(
+        (char.tagList ?? [])
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .map((t) => TAG_MAP[t] ?? t),
+      ),
+    );
+    const lastPhase =
+      char.phases && char.phases.length > 0
+        ? char.phases[char.phases.length - 1]
+        : null;
+    const baseData = lastPhase?.attributesKeyFrames?.[0]?.data;
+    const dpCost =
+      typeof baseData?.cost === "number" && Number.isFinite(baseData.cost)
+        ? Math.round(baseData.cost)
+        : null;
+    const blockCount =
+      typeof baseData?.blockCnt === "number" &&
+      Number.isFinite(baseData.blockCnt)
+        ? Math.round(baseData.blockCnt)
+        : null;
+    const hb = handbookMetaMap[charId];
+
     return {
+      charId,
+      rarity,
       row: {
         id: charId.slice(0, 36),
         name,
         latinName,
         cnName,
         slug,
-        rarity: parseRarity(char.rarity),
+        rarity,
         operatorClass: PROFESSION_MAP[char.profession]!,
         branch: resolveBranchName(char.subProfessionId).slice(0, 60),
+        position,
+        tags: tags.length > 0 ? tags : null,
+        dpCost,
+        blockCount,
         faction,
         factionLogoUrl,
-        gender: handbookMetaMap[charId]?.gender ?? null,
-        race: handbookMetaMap[charId]?.race ?? null,
+        gender: hb?.gender ?? null,
+        race: hb?.race ?? null,
+        infectionStatus: hb?.infectionStatus ?? null,
+        birthplace: hb?.birthplace ?? null,
+        height: hb?.height ?? null,
+        illustrator: illustratorMap[charId] ?? null,
         imageUrl: `/uploads/operators/${filename}`,
-        releaseOrder: handbookMetaMap[charId]?.releaseOrder ?? null,
+        e1ImageUrl: `/uploads/art/${charId}_1.png`,
+        e2ImageUrl: rarity >= 4 ? `/uploads/art/${charId}_2.png` : null,
+        releaseOrder: hb?.releaseOrder ?? null,
         isEnabled: true,
       },
       filename,
@@ -619,7 +836,8 @@ async function runSyncOperatorsFromGitHub(options?: {
     };
   });
 
-  // Download operator avatar PNGs into our local uploads/operators folder in bounded batches
+  // Download operator avatar PNGs into local uploads/operators in bounded batches
+  // (Full E1/E2 splash art in uploads/art/ is cached on-demand via GET /uploads/art/:filename to keep sync fast)
   let imagesDownloaded = 0;
   let imagesSkipped = 0;
   let imagesFailed = 0;
@@ -673,11 +891,21 @@ async function runSyncOperatorsFromGitHub(options?: {
           rarity: sql`excluded.rarity`,
           operatorClass: sql`excluded.class`,
           branch: sql`excluded.branch`,
+          position: sql`COALESCE(excluded.position, ${operators.position})`,
+          tags: sql`COALESCE(excluded.tags, ${operators.tags})`,
+          dpCost: sql`COALESCE(excluded.dp_cost, ${operators.dpCost})`,
+          blockCount: sql`COALESCE(excluded.block_count, ${operators.blockCount})`,
           faction: sql`COALESCE(excluded.faction, ${operators.faction})`,
           factionLogoUrl: sql`COALESCE(excluded.faction_logo_url, ${operators.factionLogoUrl})`,
           gender: sql`COALESCE(excluded.gender, ${operators.gender})`,
           race: sql`COALESCE(excluded.race, ${operators.race})`,
+          infectionStatus: sql`COALESCE(excluded.infection_status, ${operators.infectionStatus})`,
+          birthplace: sql`COALESCE(excluded.birthplace, ${operators.birthplace})`,
+          height: sql`COALESCE(excluded.height, ${operators.height})`,
+          illustrator: sql`COALESCE(excluded.illustrator, ${operators.illustrator})`,
           imageUrl: sql`excluded.image_url`,
+          e1ImageUrl: sql`COALESCE(excluded.e1_image_url, ${operators.e1ImageUrl})`,
+          e2ImageUrl: sql`COALESCE(excluded.e2_image_url, ${operators.e2ImageUrl})`,
           releaseOrder: sql`COALESCE(excluded.release_order, ${operators.releaseOrder})`,
           isEnabled: true,
         },

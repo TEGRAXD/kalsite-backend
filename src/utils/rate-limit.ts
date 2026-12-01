@@ -41,4 +41,6 @@ export class RateLimiter {
 export const roomCreateLimiter = new RateLimiter(8, 60_000);
 export const roomJoinPasswordLimiter = new RateLimiter(10, 60_000);
 export const chatLimiter = new RateLimiter(20, 15_000);
+export const reactionLimiter = new RateLimiter(1, 3_000);
+export const passLimiter = new RateLimiter(1, 5_000);
 export const guessLimiter = new RateLimiter(6, 15_000);

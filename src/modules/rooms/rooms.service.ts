@@ -27,10 +27,14 @@ import type {
   UpdateRoomSettingsInput,
 } from "./rooms.schema";
 
+export const MAX_SPECTATORS = 10;
+
 type RepoRoom = NonNullable<Awaited<ReturnType<typeof RoomsRepository.findById>>>;
 
 function formatRoomSummary(room: RepoRoom): RoomSummary {
   const settings = room.settingsJson as RoomSettings;
+  const playerCount = room.members.filter((m) => m.role !== "spectator").length;
+  const spectatorCount = room.members.length - playerCount;
   return {
     id: room.id,
     code: room.code,
@@ -39,8 +43,10 @@ function formatRoomSummary(room: RepoRoom): RoomSummary {
     hostName: room.host.globalName || room.host.username,
     status: room.status,
     hasPassword: Boolean(room.passwordHash),
-    playerCount: room.members.length,
+    playerCount,
     maxPlayers: settings.maxPlayers,
+    spectatorCount,
+    maxSpectators: MAX_SPECTATORS,
     settings,
     createdAt: room.createdAt.toISOString(),
   };
@@ -202,13 +208,29 @@ export const RoomsService = {
     }
 
     const settings = room.settingsJson as RoomSettings;
-    if (room.members.length >= settings.maxPlayers) {
-      throw new ConflictError("Room is already full");
+    const activePlayers = room.members.filter((m) => m.role !== "spectator");
+    const activeSpectators = room.members.filter((m) => m.role === "spectator");
+
+    let role: "player" | "spectator";
+    if (room.status === "playing") {
+      // Case 3: Active match -> always join as spectator
+      if (activeSpectators.length >= MAX_SPECTATORS) {
+        throw new ConflictError("Spectator slots are full");
+      }
+      role = "spectator";
+    } else if (activePlayers.length < settings.maxPlayers) {
+      role = "player";
+    } else if (activeSpectators.length < MAX_SPECTATORS) {
+      // Case 1: Waiting room with full players -> join as spectator
+      role = "spectator";
+    } else {
+      throw new ConflictError(
+        "Room is full (both player and spectator slots are at capacity)",
+      );
     }
 
-    const role = room.status === "playing" ? "spectator" : "player";
     const assignedColor = pickRandomAvailableColor(
-      room.members.map((m) => m.color),
+      activePlayers.map((m) => m.color),
     );
     await RoomsRepository.addMember({
       roomId: room.id,
@@ -251,7 +273,9 @@ export const RoomsService = {
     }
 
     if (updated.hostUserId === user.id) {
-      const nextHost = updated.members[0]!;
+      const nextHost =
+        updated.members.find((m) => m.role !== "spectator") ??
+        updated.members[0]!;
       await RoomsRepository.updateHost(room.id, nextHost.userId);
     }
 
@@ -290,10 +314,13 @@ export const RoomsService = {
     }
 
     const currentSettings = room.settingsJson as RoomSettings;
+    const activePlayerCount = room.members.filter(
+      (m) => m.role !== "spectator",
+    ).length;
     const nextMaxPlayers = input.maxPlayers ?? currentSettings.maxPlayers;
-    if (nextMaxPlayers < room.members.length) {
+    if (nextMaxPlayers < activePlayerCount) {
       throw new BadRequestError(
-        `Player limit cannot be lower than current players (${room.members.length})`,
+        `Player limit cannot be lower than current players (${activePlayerCount})`,
       );
     }
 
@@ -365,8 +392,15 @@ export const RoomsService = {
       throw new ForbiddenError("You are not a member of this room");
     }
 
+    if (member.role === "spectator") {
+      throw new BadRequestError("Spectators do not select player colors");
+    }
+
     const takenByOther = room.members.find(
-      (m) => m.userId !== user.id && m.color.toLowerCase() === color,
+      (m) =>
+        m.role !== "spectator" &&
+        m.userId !== user.id &&
+        m.color.toLowerCase() === color,
     );
     if (takenByOther) {
       throw new ConflictError("That color is already taken by another player");
@@ -381,6 +415,75 @@ export const RoomsService = {
     return detail;
   },
 
+  async switchMemberRole(
+    user: User,
+    roomId: string,
+    targetSide: "player" | "spectator",
+  ) {
+    const room = await RoomsRepository.findById(roomId);
+    if (!room) {
+      throw new NotFoundError("Room not found");
+    }
+
+    if (room.status !== "waiting") {
+      throw new BadRequestError(
+        "Can only switch between player and spectator while waiting in lobby",
+      );
+    }
+
+    const member = room.members.find((m) => m.userId === user.id);
+    if (!member) {
+      throw new ForbiddenError("You are not a member of this room");
+    }
+
+    const currentSide = member.role === "spectator" ? "spectator" : "player";
+    if (currentSide === targetSide) {
+      return formatRoomDetail(room, true);
+    }
+
+    const settings = room.settingsJson as RoomSettings;
+    const activePlayers = room.members.filter((m) => m.role !== "spectator");
+    const activeSpectators = room.members.filter((m) => m.role === "spectator");
+
+    if (targetSide === "player") {
+      if (activePlayers.length >= settings.maxPlayers) {
+        throw new ConflictError("Player slots are full");
+      }
+
+      const usedColors = activePlayers.map((m) => m.color.toLowerCase());
+      const nextColor = usedColors.includes(member.color.toLowerCase())
+        ? pickRandomAvailableColor(activePlayers.map((m) => m.color))
+        : member.color;
+      const isHost = room.hostUserId === user.id;
+
+      await RoomsRepository.setMemberRole(
+        room.id,
+        user.id,
+        isHost ? "host" : "player",
+        {
+          isReady: isHost,
+          color: nextColor,
+        },
+      );
+    } else {
+      if (activeSpectators.length >= MAX_SPECTATORS) {
+        throw new ConflictError("Spectator slots are full");
+      }
+
+      await RoomsRepository.setMemberRole(room.id, user.id, "spectator", {
+        isReady: false,
+      });
+    }
+
+    roomCleanup.markActivity(room.id);
+
+    const updated = await RoomsRepository.findById(room.id);
+    const detail = formatRoomDetail(updated!, true);
+    realtimeHub.broadcastRoomUpdated(detail);
+    realtimeHub.broadcastRoomListUpdated();
+    return detail;
+  },
+
   async toggleReady(user: User, roomId: string, ready: boolean) {
     const room = await RoomsRepository.findById(roomId);
     if (!room) {
@@ -390,6 +493,10 @@ export const RoomsService = {
     const member = await RoomsRepository.findActiveMembership(room.id, user.id);
     if (!member) {
       throw new ForbiddenError("You are not a member of this room");
+    }
+
+    if (member.role === "spectator") {
+      throw new BadRequestError("Spectators do not need to ready up");
     }
 
     await RoomsRepository.setMemberReady(room.id, user.id, ready);
@@ -450,6 +557,7 @@ export const RoomsService = {
     await gameEngine.startGame({
       roomId: room.id,
       roomCode: room.code,
+      roomName: room.name,
       settings: room.settingsJson as RoomSettings,
       members: activePlayers,
     });
@@ -495,6 +603,7 @@ export const RoomsService = {
     await gameEngine.startGame({
       roomId: room.id,
       roomCode: room.code,
+      roomName: room.name,
       settings: room.settingsJson as RoomSettings,
       members: activePlayers,
     });
@@ -526,31 +635,18 @@ export const RoomsService = {
       throw new ForbiddenError("You are not a member of this room");
     }
 
-    if (member.role === "spectator") {
-      throw new ForbiddenError("Spectators cannot return to the lobby");
-    }
-
-    const spectatorIds = new Set(
-      room.members
-        .filter((m) => m.role === "spectator")
-        .map((m) => m.userId),
-    );
-
-    if (spectatorIds.size > 0) {
-      await RoomsRepository.removeSpectators(room.id);
-      realtimeHub.sendToUsers(
-        room.id,
-        spectatorIds,
-        "room:spectator-exit",
-        {
-          reason: "Match ended and players returned to lobby.",
-        },
-        true,
-      );
+    if (member.role === "spectator" && room.hostUserId !== user.id) {
+      throw new ForbiddenError("Spectators cannot return the match to lobby");
     }
 
     await RoomsRepository.setStatus(room.id, "waiting");
-    await RoomsRepository.resetAllReady(room.id, room.hostUserId);
+    const hostIsPlayer = room.members.some(
+      (m) => m.userId === room.hostUserId && m.role !== "spectator",
+    );
+    await RoomsRepository.resetAllReady(
+      room.id,
+      hostIsPlayer ? room.hostUserId : undefined,
+    );
     gameEngine.clearLiveGame(room.id);
     roomCleanup.markActivity(room.id);
 

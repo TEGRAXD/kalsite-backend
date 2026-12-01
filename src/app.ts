@@ -10,6 +10,7 @@ import { authModule } from "./modules/auth";
 import { sanitizeUser } from "./modules/auth/auth.route";
 import { operatorsModule } from "./modules/operators";
 import {
+  ensureFullArtCached,
   FACTION_UPLOADS_DIR,
   OPERATOR_UPLOADS_DIR,
 } from "./modules/operators/operators.sync";
@@ -95,6 +96,28 @@ app.get("/uploads/factions/:filename", async (c) => {
     headers: {
       "Content-Type": file.type || "image/png",
       "Cache-Control": "public, max-age=86400",
+    },
+  });
+});
+
+// Serve full E1/E2 splash art (cached on-demand in uploads/art/ from ArknightsResource charpack/)
+app.get("/uploads/art/:filename", async (c) => {
+  const rawFilename = c.req.param("filename");
+  const safeName = basename(rawFilename);
+  if (!safeName || safeName !== rawFilename) {
+    return c.json(errorResponse("Invalid file path"), 400);
+  }
+
+  const cachedPath = await ensureFullArtCached(safeName);
+  if (!cachedPath) {
+    return c.json(errorResponse("Asset not found"), 404);
+  }
+
+  const file = Bun.file(cachedPath);
+  return new Response(file, {
+    headers: {
+      "Content-Type": file.type || "image/png",
+      "Cache-Control": "public, max-age=604800",
     },
   });
 });

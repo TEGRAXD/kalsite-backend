@@ -29,9 +29,13 @@ export const OperatorsRepository = {
           ilike(operators.slug, pattern),
           ilike(operators.operatorClass, pattern),
           ilike(operators.branch, pattern),
+          ilike(operators.position, pattern),
           ilike(operators.faction, pattern),
           ilike(operators.gender, pattern),
           ilike(operators.race, pattern),
+          ilike(operators.infectionStatus, pattern),
+          ilike(operators.birthplace, pattern),
+          ilike(operators.illustrator, pattern),
         )!,
       );
     }

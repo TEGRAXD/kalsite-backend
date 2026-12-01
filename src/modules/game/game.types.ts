@@ -35,6 +35,8 @@ export interface RoomSummary {
   hasPassword: boolean;
   playerCount: number;
   maxPlayers: number;
+  spectatorCount: number;
+  maxSpectators: number;
   settings: RoomSettings;
   createdAt: string;
 }

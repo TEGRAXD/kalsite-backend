@@ -35,6 +35,15 @@ export const createOperatorSchema = z.object({
   rarity: z.coerce.number().int().min(1).max(6),
   operatorClass: z.enum(VALID_OPERATOR_CLASSES),
   branch: z.string().trim().min(1, "Branch is required").max(60),
+  position: z
+    .string()
+    .trim()
+    .max(20)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  tags: z.array(z.string().trim().min(1).max(40)).optional(),
+  dpCost: z.coerce.number().int().min(0).max(999).optional(),
+  blockCount: z.coerce.number().int().min(0).max(99).optional(),
   faction: z
     .string()
     .trim()
@@ -51,6 +60,25 @@ export const createOperatorSchema = z.object({
     .string()
     .trim()
     .max(60)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  infectionStatus: z
+    .string()
+    .trim()
+    .max(30)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  birthplace: z
+    .string()
+    .trim()
+    .max(80)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  height: z.coerce.number().int().min(1).max(9999).optional(),
+  illustrator: z
+    .string()
+    .trim()
+    .max(120)
     .optional()
     .transform((v) => (v && v.length > 0 ? v : undefined)),
   releaseOrder: z.coerce.number().int().optional(),
@@ -80,6 +108,32 @@ export const updateOperatorSchema = z.object({
   rarity: z.coerce.number().int().min(1).max(6).optional(),
   operatorClass: z.enum(VALID_OPERATOR_CLASSES).optional(),
   branch: z.string().trim().min(1, "Branch is required").max(60).optional(),
+  position: z
+    .string()
+    .trim()
+    .max(20)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v && v.length > 0 ? v : null)),
+  tags: z.array(z.string().trim().min(1).max(40)).nullable().optional(),
+  dpCost: z
+    .union([z.number(), z.string(), z.null()])
+    .optional()
+    .transform((v) => {
+      if (v === undefined) return undefined;
+      if (v === null || v === "") return null;
+      const n = Number(v);
+      return Number.isInteger(n) ? n : undefined;
+    }),
+  blockCount: z
+    .union([z.number(), z.string(), z.null()])
+    .optional()
+    .transform((v) => {
+      if (v === undefined) return undefined;
+      if (v === null || v === "") return null;
+      const n = Number(v);
+      return Number.isInteger(n) ? n : undefined;
+    }),
   faction: z
     .string()
     .trim()
@@ -98,6 +152,36 @@ export const updateOperatorSchema = z.object({
     .string()
     .trim()
     .max(60)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v && v.length > 0 ? v : null)),
+  infectionStatus: z
+    .string()
+    .trim()
+    .max(30)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v && v.length > 0 ? v : null)),
+  birthplace: z
+    .string()
+    .trim()
+    .max(80)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v && v.length > 0 ? v : null)),
+  height: z
+    .union([z.number(), z.string(), z.null()])
+    .optional()
+    .transform((v) => {
+      if (v === undefined) return undefined;
+      if (v === null || v === "") return null;
+      const n = Number(v);
+      return Number.isInteger(n) ? n : undefined;
+    }),
+  illustrator: z
+    .string()
+    .trim()
+    .max(120)
     .nullable()
     .optional()
     .transform((v) => (v === undefined ? undefined : v && v.length > 0 ? v : null)),

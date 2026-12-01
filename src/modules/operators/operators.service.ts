@@ -70,9 +70,17 @@ export const OperatorsService = {
       rarity: input.rarity,
       operatorClass: input.operatorClass,
       branch: input.branch,
+      position: input.position ?? null,
+      tags: input.tags ?? null,
+      dpCost: input.dpCost ?? null,
+      blockCount: input.blockCount ?? null,
       faction: input.faction ?? null,
       gender: input.gender ?? null,
       race: input.race ?? null,
+      infectionStatus: input.infectionStatus ?? null,
+      birthplace: input.birthplace ?? null,
+      height: input.height ?? null,
+      illustrator: input.illustrator ?? null,
       imageUrl,
       releaseOrder: input.releaseOrder ?? null,
       isEnabled: true,
@@ -130,9 +138,25 @@ export const OperatorsService = {
       rarity: input.rarity ?? existing.rarity,
       operatorClass: input.operatorClass ?? existing.operatorClass,
       branch: input.branch ?? existing.branch,
+      position: input.position !== undefined ? input.position : existing.position,
+      tags: input.tags !== undefined ? input.tags : existing.tags,
+      dpCost: input.dpCost !== undefined ? input.dpCost : existing.dpCost,
+      blockCount:
+        input.blockCount !== undefined ? input.blockCount : existing.blockCount,
       faction: input.faction !== undefined ? input.faction : existing.faction,
       gender: input.gender !== undefined ? input.gender : existing.gender,
       race: input.race !== undefined ? input.race : existing.race,
+      infectionStatus:
+        input.infectionStatus !== undefined
+          ? input.infectionStatus
+          : existing.infectionStatus,
+      birthplace:
+        input.birthplace !== undefined ? input.birthplace : existing.birthplace,
+      height: input.height !== undefined ? input.height : existing.height,
+      illustrator:
+        input.illustrator !== undefined
+          ? input.illustrator
+          : existing.illustrator,
       imageUrl,
       releaseOrder:
         input.releaseOrder !== undefined

@@ -277,6 +277,7 @@ class GameEngine {
   async startGame(params: {
     roomId: string;
     roomCode: string;
+    roomName?: string | null;
     settings: RoomSettings;
     members: Array<{
       userId: string;
@@ -325,6 +326,8 @@ class GameEngine {
     await db.insert(games).values({
       id: gameId,
       roomId: params.roomId,
+      roomCode: params.roomCode,
+      roomName: params.roomName ?? null,
       status: "active",
       currentTurnUserId: firstTurnUser.userId,
       turnNumber: 1,
@@ -779,29 +782,37 @@ class GameEngine {
       throw new ForbiddenError("You cannot answer your own question");
     }
 
+    const previousAnswer = state.activeQuestion.answers[user.userId];
+    if (previousAnswer && previousAnswer.value === answer) {
+      return;
+    }
+
     state.activeQuestion.answers[user.userId] = {
       username: user.displayName,
       value: answer,
     };
 
-    const labelMap = { yes: "YES", no: "NO", unsure: "NOT SURE" };
-    const item: FeedItem = {
-      id: crypto.randomUUID(),
-      type: "answer",
-      userId: user.userId,
-      username: user.displayName,
-      text: `Answered [${labelMap[answer]}] to "${state.activeQuestion.question}"`,
-      meta: { questionId, answer },
-      createdAt: new Date().toISOString(),
-    };
-    state.feed.push(item);
+    // Only log the user's first vote to the chat feed so toggling YES/NO cannot spam chat
+    if (!previousAnswer) {
+      const labelMap = { yes: "YES", no: "NO", unsure: "NOT SURE" };
+      const item: FeedItem = {
+        id: crypto.randomUUID(),
+        type: "answer",
+        userId: user.userId,
+        username: user.displayName,
+        text: `Answered [${labelMap[answer]}] to "${state.activeQuestion.question}"`,
+        meta: { questionId, answer },
+        createdAt: new Date().toISOString(),
+      };
+      state.feed.push(item);
 
-    await this.recordEvent(state.gameId, user.userId, "answer", {
-      username: user.displayName,
-      text: item.text,
-      questionId,
-      answer,
-    });
+      await this.recordEvent(state.gameId, user.userId, "answer", {
+        username: user.displayName,
+        text: item.text,
+        questionId,
+        answer,
+      });
+    }
 
     realtimeHub.broadcastPersonalizedGameState(
       roomId,
@@ -1001,6 +1012,13 @@ class GameEngine {
 
     if (state.currentTurnUserId !== user.userId) {
       throw new ForbiddenError("It is not your turn");
+    }
+
+    const remainingPlayers = this.getEligiblePlayers(state);
+    if (remainingPlayers.length <= 1 && state.questionsAskedThisTurn === 0) {
+      throw new BadRequestError(
+        "You are the last player remaining — ask a question before passing, or submit a guess.",
+      );
     }
 
     const item: FeedItem = {

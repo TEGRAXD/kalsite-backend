@@ -144,6 +144,28 @@ export const RoomsRepository = {
       );
   },
 
+  async setMemberRole(
+    roomId: string,
+    userId: string,
+    role: "host" | "player" | "spectator",
+    options?: { isReady?: boolean; color?: string },
+  ) {
+    await db
+      .update(roomMembers)
+      .set({
+        role,
+        ...(options?.isReady !== undefined ? { isReady: options.isReady } : {}),
+        ...(options?.color !== undefined ? { color: options.color } : {}),
+      })
+      .where(
+        and(
+          eq(roomMembers.roomId, roomId),
+          eq(roomMembers.userId, userId),
+          isNull(roomMembers.leftAt),
+        ),
+      );
+  },
+
   async markMemberLeft(roomId: string, userId: string) {
     await db
       .update(roomMembers)

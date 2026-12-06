@@ -50,6 +50,7 @@ async function parseOperatorPayload(c: {
 
 operatorsRoutes.get("/", async (c) => {
   const search = c.req.query("search")?.trim() || undefined;
+  const nameOnly = c.req.query("nameOnly") === "true";
   const operatorClass = c.req.query("class")?.trim() || undefined;
   const rarityParam = c.req.query("rarity");
   const limitParam = c.req.query("limit");
@@ -61,6 +62,7 @@ operatorsRoutes.get("/", async (c) => {
 
   const list = await OperatorsService.list({
     search,
+    nameOnly,
     operatorClass,
     rarity: Number.isNaN(rarity) ? undefined : rarity,
     limit: Number.isNaN(limit) ? undefined : limit,

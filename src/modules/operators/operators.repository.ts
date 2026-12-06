@@ -1,8 +1,9 @@
-import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db, operators, type NewOperator } from "../../database";
 
 export interface OperatorQueryFilter {
   search?: string;
+  nameOnly?: boolean;
   operatorClass?: string;
   rarity?: number;
   rarities?: number[];
@@ -11,33 +12,73 @@ export interface OperatorQueryFilter {
   includeDisabled?: boolean;
 }
 
+function escapeLikePattern(value: string): string {
+  return value.replace(/[!%_]/g, (ch) => `!${ch}`);
+}
+
 export const OperatorsRepository = {
   async findMany(filter: OperatorQueryFilter = {}) {
     const conditions = [];
+    let searchOrderExpr: SQL<number> | null = null;
 
     if (!filter.includeDisabled) {
       conditions.push(eq(operators.isEnabled, true));
     }
 
-    if (filter.search) {
-      const pattern = `%${filter.search}%`;
-      conditions.push(
-        or(
-          ilike(operators.name, pattern),
-          ilike(operators.latinName, pattern),
-          ilike(operators.cnName, pattern),
-          ilike(operators.slug, pattern),
-          ilike(operators.operatorClass, pattern),
-          ilike(operators.branch, pattern),
-          ilike(operators.position, pattern),
-          ilike(operators.faction, pattern),
-          ilike(operators.gender, pattern),
-          ilike(operators.race, pattern),
-          ilike(operators.infectionStatus, pattern),
-          ilike(operators.birthplace, pattern),
-          ilike(operators.illustrator, pattern),
-        )!,
-      );
+    const trimmedSearch = filter.search?.trim();
+    if (trimmedSearch) {
+      const qLower = trimmedSearch.toLowerCase();
+      const escaped = escapeLikePattern(qLower);
+      const containsPattern = `%${escaped}%`;
+      const prefixPattern = `${escaped}%`;
+      const wordSpacePattern = `% ${escaped}%`;
+      const wordHyphenPattern = `%-${escaped}%`;
+
+      const nameConditions = [
+        sql`LOWER(${operators.name}) LIKE ${containsPattern} ESCAPE '!'`,
+        sql`LOWER(COALESCE(${operators.latinName}, '')) LIKE ${containsPattern} ESCAPE '!'`,
+        sql`LOWER(${operators.cnName}) LIKE ${containsPattern} ESCAPE '!'`,
+        sql`LOWER(${operators.slug}) LIKE ${containsPattern} ESCAPE '!'`,
+      ];
+
+      if (filter.nameOnly) {
+        conditions.push(or(...nameConditions)!);
+      } else {
+        conditions.push(
+          or(
+            ...nameConditions,
+            sql`LOWER(${operators.operatorClass}) LIKE ${containsPattern} ESCAPE '!'`,
+            sql`LOWER(${operators.branch}) LIKE ${containsPattern} ESCAPE '!'`,
+            sql`LOWER(COALESCE(${operators.position}, '')) LIKE ${containsPattern} ESCAPE '!'`,
+            sql`LOWER(COALESCE(${operators.faction}, '')) LIKE ${containsPattern} ESCAPE '!'`,
+            sql`LOWER(COALESCE(${operators.gender}, '')) LIKE ${containsPattern} ESCAPE '!'`,
+            sql`LOWER(COALESCE(${operators.race}, '')) LIKE ${containsPattern} ESCAPE '!'`,
+            sql`LOWER(COALESCE(${operators.infectionStatus}, '')) LIKE ${containsPattern} ESCAPE '!'`,
+            sql`LOWER(COALESCE(${operators.birthplace}, '')) LIKE ${containsPattern} ESCAPE '!'`,
+            sql`LOWER(COALESCE(${operators.illustrator}, '')) LIKE ${containsPattern} ESCAPE '!'`,
+          )!,
+        );
+      }
+
+      searchOrderExpr = sql<number>`CASE
+        WHEN LOWER(${operators.name}) = ${qLower}
+          OR LOWER(COALESCE(${operators.latinName}, '')) = ${qLower}
+          OR LOWER(${operators.cnName}) = ${qLower}
+          OR LOWER(${operators.slug}) = ${qLower} THEN 0
+        WHEN LOWER(${operators.name}) LIKE ${prefixPattern} ESCAPE '!'
+          OR LOWER(COALESCE(${operators.latinName}, '')) LIKE ${prefixPattern} ESCAPE '!'
+          OR LOWER(${operators.cnName}) LIKE ${prefixPattern} ESCAPE '!'
+          OR LOWER(${operators.slug}) LIKE ${prefixPattern} ESCAPE '!' THEN 1
+        WHEN LOWER(${operators.name}) LIKE ${wordSpacePattern} ESCAPE '!'
+          OR LOWER(${operators.name}) LIKE ${wordHyphenPattern} ESCAPE '!'
+          OR LOWER(COALESCE(${operators.latinName}, '')) LIKE ${wordSpacePattern} ESCAPE '!'
+          OR LOWER(COALESCE(${operators.latinName}, '')) LIKE ${wordHyphenPattern} ESCAPE '!' THEN 2
+        WHEN LOWER(${operators.name}) LIKE ${containsPattern} ESCAPE '!'
+          OR LOWER(COALESCE(${operators.latinName}, '')) LIKE ${containsPattern} ESCAPE '!'
+          OR LOWER(${operators.cnName}) LIKE ${containsPattern} ESCAPE '!'
+          OR LOWER(${operators.slug}) LIKE ${containsPattern} ESCAPE '!' THEN 3
+        ELSE 4
+      END`;
     }
 
     if (filter.operatorClass) {
@@ -56,15 +97,24 @@ export const OperatorsRepository = {
       conditions.push(inArray(operators.operatorClass, filter.classes));
     }
 
+    const orderByClauses = searchOrderExpr
+      ? [
+          asc(searchOrderExpr),
+          sql`CHAR_LENGTH(${operators.name}) ASC`,
+          asc(operators.name),
+          sql`${operators.releaseOrder} DESC NULLS LAST`,
+        ]
+      : [
+          sql`${operators.releaseOrder} DESC NULLS LAST`,
+          desc(operators.rarity),
+          asc(operators.name),
+        ];
+
     const query = db
       .select()
       .from(operators)
       .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .orderBy(
-        sql`${operators.releaseOrder} DESC NULLS LAST`,
-        desc(operators.rarity),
-        asc(operators.name),
-      );
+      .orderBy(...orderByClauses);
 
     if (filter.limit && filter.limit > 0) {
       return query.limit(filter.limit);

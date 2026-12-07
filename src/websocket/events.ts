@@ -34,6 +34,18 @@ export const wsClientEventSchema = z.discriminatedUnion("event", [
     }),
   }),
   z.object({
+    event: z.literal("room:transfer-host"),
+    payload: z.object({
+      targetUserId: z.string().min(1),
+    }),
+  }),
+  z.object({
+    event: z.literal("room:kick"),
+    payload: z.object({
+      targetUserId: z.string().min(1),
+    }),
+  }),
+  z.object({
     event: z.literal("room:chat"),
     payload: z.object({
       message: z.string().trim().min(1).max(400),
@@ -89,6 +101,12 @@ export const wsClientEventSchema = z.discriminatedUnion("event", [
   }),
   z.object({
     event: z.literal("game:pass"),
+    payload: z.object({
+      clientActionId: z.string().max(64).optional(),
+    }),
+  }),
+  z.object({
+    event: z.literal("game:force-pass"),
     payload: z.object({
       clientActionId: z.string().max(64).optional(),
     }),

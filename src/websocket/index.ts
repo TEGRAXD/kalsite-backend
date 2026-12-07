@@ -171,6 +171,42 @@ export const websocketHandler: WebSocketHandler<WsSocketData> = {
           break;
         }
 
+        case "room:transfer-host": {
+          await RoomsService.transferHost(
+            {
+              id: ws.data.userId,
+              discordId: "",
+              username: ws.data.username,
+              globalName: ws.data.globalName,
+              avatar: ws.data.avatar,
+              roleId: ws.data.roleId,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+            roomId,
+            msg.payload.targetUserId,
+          );
+          break;
+        }
+
+        case "room:kick": {
+          await RoomsService.kickMember(
+            {
+              id: ws.data.userId,
+              discordId: "",
+              username: ws.data.username,
+              globalName: ws.data.globalName,
+              avatar: ws.data.avatar,
+              roleId: ws.data.roleId,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+            roomId,
+            msg.payload.targetUserId,
+          );
+          break;
+        }
+
         case "room:ready": {
           await RoomsService.toggleReady(
             {
@@ -293,6 +329,15 @@ export const websocketHandler: WebSocketHandler<WsSocketData> = {
             return;
           }
           await gameEngine.handlePass(
+            roomId,
+            { userId: ws.data.userId, displayName },
+            msg.payload.clientActionId,
+          );
+          break;
+        }
+
+        case "game:force-pass": {
+          await gameEngine.handleForcePass(
             roomId,
             { userId: ws.data.userId, displayName },
             msg.payload.clientActionId,

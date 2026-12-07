@@ -508,6 +508,120 @@ export const RoomsService = {
     return detail;
   },
 
+  async transferHost(user: User, roomId: string, targetUserId: string) {
+    const room = await RoomsRepository.findById(roomId);
+    if (!room) {
+      throw new NotFoundError("Room not found");
+    }
+
+    if (room.hostUserId !== user.id) {
+      throw new ForbiddenError("Only the room host can transfer host");
+    }
+
+    if (room.status === "playing") {
+      throw new BadRequestError(
+        "Cannot transfer host while a match is in progress",
+      );
+    }
+
+    if (targetUserId === user.id) {
+      throw new BadRequestError("You are already the host");
+    }
+
+    const target = room.members.find((m) => m.userId === targetUserId);
+    if (!target) {
+      throw new NotFoundError("Target user is not in this room");
+    }
+
+    await RoomsRepository.updateHost(room.id, targetUserId);
+    roomCleanup.markActivity(room.id);
+
+    const updated = await RoomsRepository.findById(room.id);
+    const detail = formatRoomDetail(updated!, true);
+
+    const hostName = user.globalName || user.username;
+    const targetName = target.user.globalName || target.user.username;
+    const sysItem = {
+      id: crypto.randomUUID(),
+      type: "system" as const,
+      userId: null,
+      username: "SYSTEM",
+      text: `${hostName} transferred host to ${targetName}.`,
+      createdAt: new Date().toISOString(),
+    };
+    gameEngine.pushLobbyChat(room.id, sysItem);
+    realtimeHub.broadcast(room.id, "room:chat", sysItem);
+    realtimeHub.broadcastRoomUpdated(detail);
+    realtimeHub.broadcastRoomListUpdated();
+
+    return detail;
+  },
+
+  async kickMember(user: User, roomId: string, targetUserId: string) {
+    const room = await RoomsRepository.findById(roomId);
+    if (!room) {
+      throw new NotFoundError("Room not found");
+    }
+
+    if (room.hostUserId !== user.id) {
+      throw new ForbiddenError("Only the room host can kick members");
+    }
+
+    if (room.status === "playing") {
+      throw new BadRequestError(
+        "Cannot kick members while a match is in progress",
+      );
+    }
+
+    if (targetUserId === user.id) {
+      throw new BadRequestError("You cannot kick yourself");
+    }
+
+    const target = room.members.find((m) => m.userId === targetUserId);
+    if (!target) {
+      throw new NotFoundError("Target user is not in this room");
+    }
+
+    await RoomsRepository.markMemberLeft(room.id, targetUserId);
+    roomCleanup.markActivity(room.id);
+
+    const hostName = user.globalName || user.username;
+    const targetName = target.user.globalName || target.user.username;
+
+    realtimeHub.sendToUsers(
+      room.id,
+      new Set([targetUserId]),
+      "room:kicked",
+      {
+        reason: `You were kicked from ${room.name} by ${hostName}.`,
+      },
+      true,
+    );
+
+    const updated = await RoomsRepository.findById(room.id);
+    if (!updated) return null;
+
+    const detail = formatRoomDetail(updated, true);
+    const sysItem = {
+      id: crypto.randomUUID(),
+      type: "system" as const,
+      userId: null,
+      username: "SYSTEM",
+      text: `${targetName} was kicked from the room by ${hostName}.`,
+      createdAt: new Date().toISOString(),
+    };
+    gameEngine.pushLobbyChat(room.id, sysItem);
+    realtimeHub.broadcast(room.id, "room:chat", sysItem);
+    realtimeHub.broadcast(room.id, "room:member-left", {
+      userId: targetUserId,
+      username: target.user.username,
+    });
+    realtimeHub.broadcastRoomUpdated(detail);
+    realtimeHub.broadcastRoomListUpdated();
+
+    return detail;
+  },
+
   async startGame(
     user: User,
     roomId: string,

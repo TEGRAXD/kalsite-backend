@@ -1039,6 +1039,57 @@ class GameEngine {
     await this.advanceTurn(state);
   }
 
+  async handleForcePass(
+    roomId: string,
+    hostUser: { userId: string; displayName: string },
+    clientActionId?: string,
+  ) {
+    const state = this.liveGames.get(roomId);
+    if (!state || state.status !== "active") {
+      throw new BadRequestError("No active game in this room");
+    }
+
+    const room = await db.query.rooms.findFirst({
+      where: eq(rooms.id, roomId),
+    });
+    if (!room || room.hostUserId !== hostUser.userId) {
+      throw new ForbiddenError("Only the room host can skip another player's turn");
+    }
+
+    if (clientActionId) {
+      const dedupeKey = `${hostUser.userId}:${clientActionId}`;
+      if (state.processedActionIds.has(dedupeKey)) {
+        return;
+      }
+      state.processedActionIds.add(dedupeKey);
+    }
+
+    const activePlayer = state.players.find(
+      (p) => p.userId === state.currentTurnUserId,
+    );
+    const targetName =
+      activePlayer?.globalName || activePlayer?.username || "Active player";
+
+    const item: FeedItem = {
+      id: crypto.randomUUID(),
+      type: "system",
+      userId: hostUser.userId,
+      username: hostUser.displayName,
+      text: `${hostUser.displayName} (Host) skipped ${targetName}'s turn.`,
+      createdAt: new Date().toISOString(),
+    };
+    state.feed.push(item);
+
+    await this.recordEvent(state.gameId, hostUser.userId, "force_pass", {
+      username: hostUser.displayName,
+      skippedUserId: state.currentTurnUserId,
+      skippedUsername: targetName,
+      text: item.text,
+    });
+
+    await this.advanceTurn(state);
+  }
+
   private async recordEvent(
     gameId: string,
     userId: string | null,

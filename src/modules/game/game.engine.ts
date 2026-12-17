@@ -231,7 +231,7 @@ class GameEngine {
         (ev.payloadJson?.username as string) ||
         ev.user?.globalName ||
         ev.user?.username ||
-        "SYSTEM",
+        SYSTEM_NAME,
       text: (ev.payloadJson?.text as string) || "",
       meta: ev.payloadJson,
       createdAt: ev.createdAt.toISOString(),

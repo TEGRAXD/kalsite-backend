@@ -1,3 +1,4 @@
+import { SYSTEM_NAME } from "../../config";
 import type { RoomSettings, User } from "../../database";
 import {
   BadRequestError,
@@ -545,7 +546,7 @@ export const RoomsService = {
       id: crypto.randomUUID(),
       type: "system" as const,
       userId: null,
-      username: "SYSTEM",
+      username: SYSTEM_NAME,
       text: `${hostName} transferred host to ${targetName}.`,
       createdAt: new Date().toISOString(),
     };
@@ -606,7 +607,7 @@ export const RoomsService = {
       id: crypto.randomUUID(),
       type: "system" as const,
       userId: null,
-      username: "SYSTEM",
+      username: SYSTEM_NAME,
       text: `${targetName} was kicked from the room by ${hostName}.`,
       createdAt: new Date().toISOString(),
     };

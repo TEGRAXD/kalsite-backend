@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { asc, count, desc, eq } from "drizzle-orm";
+import { SYSTEM_NAME } from "../../config";
 import {
   db,
   gameEvents,
@@ -228,7 +229,7 @@ adminRoutes.get("/matches/:id", async (c) => {
           ev.user?.username ||
           (typeof ev.payloadJson?.username === "string"
             ? ev.payloadJson.username
-            : "SYSTEM"),
+            : SYSTEM_NAME),
         text:
           typeof ev.payloadJson?.text === "string"
             ? ev.payloadJson.text

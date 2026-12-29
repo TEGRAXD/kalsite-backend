@@ -99,16 +99,16 @@ export const OperatorsRepository = {
 
     const orderByClauses = searchOrderExpr
       ? [
-          asc(searchOrderExpr),
-          sql`CHAR_LENGTH(${operators.name}) ASC`,
-          asc(operators.name),
-          sql`${operators.releaseOrder} DESC NULLS LAST`,
-        ]
+        asc(searchOrderExpr),
+        sql`CHAR_LENGTH(${operators.name}) ASC`,
+        asc(operators.name),
+        sql`${operators.releaseOrder} DESC NULLS LAST`,
+      ]
       : [
-          sql`${operators.releaseOrder} DESC NULLS LAST`,
-          desc(operators.rarity),
-          asc(operators.name),
-        ];
+        sql`${operators.releaseOrder} DESC NULLS LAST`,
+        desc(operators.rarity),
+        asc(operators.name),
+      ];
 
     const query = db
       .select()
@@ -160,7 +160,7 @@ export const OperatorsRepository = {
       await db.delete(operators).where(eq(operators.id, id));
       return { deleted: true as const };
     } catch {
-      // Operator is referenced by historical game_players rows — soft-disable instead
+      // Operator is referenced by historical game_players rows - soft-disable instead
       await db
         .update(operators)
         .set({ isEnabled: false })

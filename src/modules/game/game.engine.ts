@@ -948,8 +948,8 @@ class GameEngine {
     const text = isCorrect
       ? `CORRECT! Identified their Operator as ${guessedOp.name}!`
       : player.eliminatedAt
-        ? `Guessed ${guessedOp.name} — INCORRECT. 0 lives remaining — ELIMINATED! (Was ${player.operator.name})`
-        : `Guessed ${guessedOp.name} — INCORRECT. ${player.livesRemaining} ${player.livesRemaining === 1 ? "life" : "lives"} left.`;
+        ? `Guessed ${guessedOp.name} - INCORRECT. 0 lives remaining - ELIMINATED! (Was ${player.operator.name})`
+        : `Guessed ${guessedOp.name} - INCORRECT. ${player.livesRemaining} ${player.livesRemaining === 1 ? "life" : "lives"} left.`;
 
     const item: FeedItem = {
       id: crypto.randomUUID(),
@@ -1017,7 +1017,7 @@ class GameEngine {
     const remainingPlayers = this.getEligiblePlayers(state);
     if (remainingPlayers.length <= 1 && state.questionsAskedThisTurn === 0) {
       throw new BadRequestError(
-        "You are the last player remaining — ask a question before passing, or submit a guess.",
+        "You are the last player remaining · Ask a question before passing, or submit a guess.",
       );
     }
 

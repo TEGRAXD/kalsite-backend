@@ -2,6 +2,7 @@ import { mkdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq, notInArray, sql } from "drizzle-orm";
+import sharp from "sharp";
 import { db, operators, type OperatorSkin } from "../../database";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -801,29 +802,64 @@ async function downloadIconToLocal(
   return null;
 }
 
+const ART_MAX_WIDTH = 1600;
+const ART_WEBP_QUALITY = 85;
+
+function parseFullArtStem(filename: string): string | null {
+  const match = filename.match(/^(char_[a-z0-9_+-]+)\.(png|webp)$/i);
+  return match?.[1] ?? null;
+}
+
+async function encodeFullArtWebp(input: Buffer | Uint8Array): Promise<Buffer> {
+  return sharp(input)
+    .resize({ width: ART_MAX_WIDTH, withoutEnlargement: true })
+    .webp({ quality: ART_WEBP_QUALITY })
+    .toBuffer();
+}
+
 export async function ensureFullArtCached(
   filename: string,
 ): Promise<string | null> {
-  if (!/^char_[a-z0-9_+-]+\.png$/i.test(filename)) {
+  const stem = parseFullArtStem(filename);
+  if (!stem) {
     return null;
   }
 
   await mkdir(ART_UPLOADS_DIR, { recursive: true });
-  const targetPath = join(ART_UPLOADS_DIR, filename);
+  const webpPath = join(ART_UPLOADS_DIR, `${stem}.webp`);
+  const pngPath = join(ART_UPLOADS_DIR, `${stem}.png`);
 
-  if (await fileExistsNonEmpty(targetPath)) {
-    return targetPath;
+  if (await fileExistsNonEmpty(webpPath)) {
+    return webpPath;
+  }
+
+  // Generate WebP from any previously cached PNG in uploads/art/ (keeping original PNG)
+  if (await fileExistsNonEmpty(pngPath)) {
+    try {
+      const pngBytes = Buffer.from(await Bun.file(pngPath).arrayBuffer());
+      const webpBytes = await encodeFullArtWebp(pngBytes);
+      await Bun.write(webpPath, webpBytes);
+      return webpPath;
+    } catch {
+      return pngPath;
+    }
   }
 
   try {
-    const res = await fetch(`${ARKNIGHTS_RESOURCE_BASE}/charpack/${filename}`, {
-      headers: { "User-Agent": "kalsite-operator-sync" },
-    });
+    const res = await fetch(
+      `${ARKNIGHTS_RESOURCE_BASE}/charpack/${stem}.png`,
+      {
+        headers: { "User-Agent": "kalsite-operator-sync" },
+        signal: AbortSignal.timeout(30000),
+      },
+    );
     if (!res.ok) return null;
-    const bytes = await res.arrayBuffer();
-    if (bytes.byteLength === 0) return null;
-    await Bun.write(targetPath, bytes);
-    return targetPath;
+    const rawBytes = Buffer.from(await res.arrayBuffer());
+    if (rawBytes.byteLength === 0) return null;
+
+    const webpBytes = await encodeFullArtWebp(rawBytes);
+    await Bun.write(webpPath, webpBytes);
+    return webpPath;
   } catch {
     return null;
   }
@@ -868,28 +904,48 @@ async function downloadFullArtToLocal(
   | { status: "skipped" }
   | { status: "failed"; reason: string }
 > {
-  if (!/^char_[a-z0-9_+-]+\.png$/i.test(filename)) {
+  const stem = parseFullArtStem(filename);
+  if (!stem) {
     return { status: "failed", reason: "invalid filename" };
   }
 
-  const targetPath = join(ART_UPLOADS_DIR, filename);
-  if (!forceRedownload && (await fileExistsNonEmpty(targetPath))) {
+  const webpPath = join(ART_UPLOADS_DIR, `${stem}.webp`);
+  const pngPath = join(ART_UPLOADS_DIR, `${stem}.png`);
+
+  if (!forceRedownload && (await fileExistsNonEmpty(webpPath))) {
     return { status: "skipped" };
   }
 
+  // Convert existing local PNGs offline into WebP (keeping original PNGs intact)
+  if (!forceRedownload && (await fileExistsNonEmpty(pngPath))) {
+    try {
+      const pngBytes = Buffer.from(await Bun.file(pngPath).arrayBuffer());
+      const webpBytes = await encodeFullArtWebp(pngBytes);
+      await Bun.write(webpPath, webpBytes);
+      return { status: "downloaded" };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { status: "failed", reason: `webp convert failed: ${message}` };
+    }
+  }
+
   try {
-    const res = await fetch(`${ARKNIGHTS_RESOURCE_BASE}/charpack/${filename}`, {
-      headers: { "User-Agent": "kalsite-operator-sync" },
-      signal: AbortSignal.timeout(30000),
-    });
+    const res = await fetch(
+      `${ARKNIGHTS_RESOURCE_BASE}/charpack/${stem}.png`,
+      {
+        headers: { "User-Agent": "kalsite-operator-sync" },
+        signal: AbortSignal.timeout(30000),
+      },
+    );
     if (!res.ok) {
       return { status: "failed", reason: `HTTP ${res.status}` };
     }
-    const bytes = await res.arrayBuffer();
-    if (bytes.byteLength === 0) {
+    const rawBytes = Buffer.from(await res.arrayBuffer());
+    if (rawBytes.byteLength === 0) {
       return { status: "failed", reason: "empty response" };
     }
-    await Bun.write(targetPath, bytes);
+    const webpBytes = await encodeFullArtWebp(rawBytes);
+    await Bun.write(webpPath, webpBytes);
     return { status: "downloaded" };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

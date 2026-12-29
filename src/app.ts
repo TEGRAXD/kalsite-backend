@@ -121,10 +121,13 @@ app.get("/uploads/icons/:filename", async (c) => {
   }
 
   const file = Bun.file(cachedPath);
+  const contentType = cachedPath.endsWith(".webp")
+    ? "image/webp"
+    : file.type || "image/png";
   return new Response(file, {
     headers: {
-      "Content-Type": file.type || "image/png",
-      "Cache-Control": "public, max-age=604800",
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=604800, immutable",
     },
   });
 });
@@ -143,10 +146,13 @@ app.get("/uploads/art/:filename", async (c) => {
   }
 
   const file = Bun.file(cachedPath);
+  const contentType = cachedPath.endsWith(".webp")
+    ? "image/webp"
+    : file.type || "image/png";
   return new Response(file, {
     headers: {
-      "Content-Type": file.type || "image/png",
-      "Cache-Control": "public, max-age=604800",
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=604800, immutable",
     },
   });
 });

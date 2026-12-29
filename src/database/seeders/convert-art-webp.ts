@@ -55,7 +55,12 @@ async function main() {
     return;
   }
 
-  const concurrency = Math.max(2, Math.min(cpus().length, 8));
+  sharp.cache(false);
+  sharp.concurrency(1);
+
+  const concurrency = Math.max(1, Math.min(cpus().length, 4));
+  console.log(`[art:webp] Starting conversion with ${concurrency} workers...`);
+
   let converted = 0;
   let failed = 0;
   let totalPngBytes = 0;
@@ -95,9 +100,10 @@ async function main() {
       }
 
       const done = converted + failed;
-      if (done === todo.length || done % 50 === 0) {
+      if (done === 1 || done === todo.length || done % 10 === 0) {
+        const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
         console.log(
-          `[art:webp] Progress: ${done}/${todo.length} (${converted} converted, ${failed} failed)`,
+          `[art:webp] Progress: ${done}/${todo.length} (${converted} converted, ${failed} failed, ${elapsed}s)`,
         );
       }
     }

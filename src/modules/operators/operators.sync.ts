@@ -804,6 +804,7 @@ async function downloadIconToLocal(
 
 const ART_MAX_WIDTH = 1600;
 const ART_WEBP_QUALITY = 85;
+const inFlightFullArt = new Map<string, Promise<string | null>>();
 
 function parseFullArtStem(filename: string): string | null {
   const match = filename.match(/^(char_[a-z0-9_+-]+)\.(png|webp)$/i);
@@ -813,7 +814,7 @@ function parseFullArtStem(filename: string): string | null {
 async function encodeFullArtWebp(input: Buffer | Uint8Array): Promise<Buffer> {
   return sharp(input)
     .resize({ width: ART_MAX_WIDTH, withoutEnlargement: true })
-    .webp({ quality: ART_WEBP_QUALITY })
+    .webp({ quality: ART_WEBP_QUALITY, effort: 2 })
     .toBuffer();
 }
 
@@ -827,42 +828,55 @@ export async function ensureFullArtCached(
 
   await mkdir(ART_UPLOADS_DIR, { recursive: true });
   const webpPath = join(ART_UPLOADS_DIR, `${stem}.webp`);
-  const pngPath = join(ART_UPLOADS_DIR, `${stem}.png`);
 
   if (await fileExistsNonEmpty(webpPath)) {
     return webpPath;
   }
 
-  // Generate WebP from any previously cached PNG in uploads/art/ (keeping original PNG)
-  if (await fileExistsNonEmpty(pngPath)) {
+  const existing = inFlightFullArt.get(stem);
+  if (existing) {
+    return existing;
+  }
+
+  const task = (async (): Promise<string | null> => {
+    const pngPath = join(ART_UPLOADS_DIR, `${stem}.png`);
+
+    // Generate WebP from any previously cached PNG in uploads/art/ (keeping original PNG)
+    if (await fileExistsNonEmpty(pngPath)) {
+      try {
+        const pngBytes = Buffer.from(await Bun.file(pngPath).arrayBuffer());
+        const webpBytes = await encodeFullArtWebp(pngBytes);
+        await Bun.write(webpPath, webpBytes);
+        return webpPath;
+      } catch {
+        return pngPath;
+      }
+    }
+
     try {
-      const pngBytes = Buffer.from(await Bun.file(pngPath).arrayBuffer());
-      const webpBytes = await encodeFullArtWebp(pngBytes);
+      const res = await fetch(
+        `${ARKNIGHTS_RESOURCE_BASE}/charpack/${stem}.png`,
+        {
+          headers: { "User-Agent": "kalsite-operator-sync" },
+          signal: AbortSignal.timeout(30000),
+        },
+      );
+      if (!res.ok) return null;
+      const rawBytes = Buffer.from(await res.arrayBuffer());
+      if (rawBytes.byteLength === 0) return null;
+
+      const webpBytes = await encodeFullArtWebp(rawBytes);
       await Bun.write(webpPath, webpBytes);
       return webpPath;
     } catch {
-      return pngPath;
+      return null;
     }
-  }
+  })().finally(() => {
+    inFlightFullArt.delete(stem);
+  });
 
-  try {
-    const res = await fetch(
-      `${ARKNIGHTS_RESOURCE_BASE}/charpack/${stem}.png`,
-      {
-        headers: { "User-Agent": "kalsite-operator-sync" },
-        signal: AbortSignal.timeout(30000),
-      },
-    );
-    if (!res.ok) return null;
-    const rawBytes = Buffer.from(await res.arrayBuffer());
-    if (rawBytes.byteLength === 0) return null;
-
-    const webpBytes = await encodeFullArtWebp(rawBytes);
-    await Bun.write(webpPath, webpBytes);
-    return webpPath;
-  } catch {
-    return null;
-  }
+  inFlightFullArt.set(stem, task);
+  return task;
 }
 
 export async function ensureOperatorAvatarCached(

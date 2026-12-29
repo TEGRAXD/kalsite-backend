@@ -4,9 +4,20 @@ import {
   text,
   integer,
   boolean,
+  jsonb,
   uniqueIndex,
   index,
 } from "drizzle-orm/pg-core";
+
+export interface OperatorSkin {
+  id: string;
+  name: string;
+  brand: string | null;
+  illustrator: string | null;
+  imageUrl: string;
+  avatarUrl: string;
+  isDynamic: boolean;
+}
 
 export const operators = pgTable(
   "operators",
@@ -19,6 +30,8 @@ export const operators = pgTable(
     rarity: integer("rarity").notNull(),
     operatorClass: varchar("class", { length: 40 }).notNull(),
     branch: varchar("branch", { length: 60 }).notNull(),
+    classIconUrl: varchar("class_icon_url", { length: 500 }),
+    branchIconUrl: varchar("branch_icon_url", { length: 500 }),
     position: varchar("position", { length: 20 }),
     tags: text("tags").array(),
     dpCost: integer("dp_cost"),
@@ -34,6 +47,7 @@ export const operators = pgTable(
     imageUrl: varchar("image_url", { length: 500 }).notNull(),
     e1ImageUrl: varchar("e1_image_url", { length: 500 }),
     e2ImageUrl: varchar("e2_image_url", { length: 500 }),
+    skins: jsonb("skins").$type<OperatorSkin[]>().default([]).notNull(),
     releaseOrder: integer("release_order"),
     isEnabled: boolean("is_enabled").default(true).notNull(),
   },

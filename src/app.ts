@@ -11,6 +11,8 @@ import { sanitizeUser } from "./modules/auth/auth.route";
 import { operatorsModule } from "./modules/operators";
 import {
   ensureFullArtCached,
+  ensureIconCached,
+  ensureOperatorAvatarCached,
   FACTION_UPLOADS_DIR,
   OPERATOR_UPLOADS_DIR,
 } from "./modules/operators/operators.sync";
@@ -66,9 +68,14 @@ app.get("/uploads/operators/:filename", async (c) => {
     return c.json(errorResponse("Invalid file path"), 400);
   }
 
-  const file = Bun.file(join(OPERATOR_UPLOADS_DIR, safeName));
+  const localPath = join(OPERATOR_UPLOADS_DIR, safeName);
+  let file = Bun.file(localPath);
   if (!(await file.exists())) {
-    return c.json(errorResponse("Asset not found"), 404);
+    const cachedPath = await ensureOperatorAvatarCached(safeName);
+    if (!cachedPath) {
+      return c.json(errorResponse("Asset not found"), 404);
+    }
+    file = Bun.file(cachedPath);
   }
 
   return new Response(file, {
@@ -96,6 +103,28 @@ app.get("/uploads/factions/:filename", async (c) => {
     headers: {
       "Content-Type": file.type || "image/png",
       "Cache-Control": "public, max-age=86400",
+    },
+  });
+});
+
+// Serve class & branch icons (cached in uploads/icons/)
+app.get("/uploads/icons/:filename", async (c) => {
+  const rawFilename = c.req.param("filename");
+  const safeName = basename(rawFilename);
+  if (!safeName || safeName !== rawFilename) {
+    return c.json(errorResponse("Invalid file path"), 400);
+  }
+
+  const cachedPath = await ensureIconCached(safeName);
+  if (!cachedPath) {
+    return c.json(errorResponse("Asset not found"), 404);
+  }
+
+  const file = Bun.file(cachedPath);
+  return new Response(file, {
+    headers: {
+      "Content-Type": file.type || "image/png",
+      "Cache-Control": "public, max-age=604800",
     },
   });
 });

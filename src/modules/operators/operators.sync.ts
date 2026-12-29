@@ -2,7 +2,7 @@ import { mkdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq, notInArray, sql } from "drizzle-orm";
-import { db, operators } from "../../database";
+import { db, operators, type OperatorSkin } from "../../database";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -20,6 +20,16 @@ export const ART_UPLOADS_DIR = resolve(
   __dirname,
   "../../../uploads/art",
 );
+
+export const ICON_UPLOADS_DIR = resolve(
+  __dirname,
+  "../../../uploads/icons",
+);
+
+const ARKNIGHTS_ICON_BASES = [
+  "https://raw.githubusercontent.com/PuppiizSunniiz/Arknight-Images/main",
+  "https://raw.githubusercontent.com/Aceship/Arknight-Images/main",
+];
 
 const CAMPLOGO_FILENAME_OVERRIDES: Record<string, string> = {
   laterano: "logo_Laterano.png",
@@ -251,40 +261,164 @@ async function fetchHandbookMetaMap(): Promise<
   }
 }
 
-async function fetchDefaultIllustratorMap(): Promise<Record<string, string>> {
+const EN_SKIN_TABLE_URLS = [
+  "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData_YoStar/main/en_US/gamedata/excel/skin_table.json",
+  "https://raw.githubusercontent.com/ArknightsAssets/ArknightsGamedata/master/en/gamedata/excel/skin_table.json",
+];
+
+async function fetchEnSkinNameMap(): Promise<Record<string, string>> {
+  for (const url of EN_SKIN_TABLE_URLS) {
+    try {
+      const res = await fetch(url, {
+        headers: { "User-Agent": "kalsite-operator-sync" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        charSkins?: Record<
+          string,
+          { displaySkin?: { skinName?: string | null } | null }
+        >;
+      };
+      const names: Record<string, string> = {};
+      for (const [skinId, skin] of Object.entries(data.charSkins ?? {})) {
+        const enName = skin.displaySkin?.skinName?.trim();
+        if (enName) names[skinId] = enName;
+      }
+      return names;
+    } catch {
+      // try next mirror
+    }
+  }
+  return {};
+}
+
+async function fetchSkinTableData(): Promise<{
+  illustratorMap: Record<string, string>;
+  skinsMap: Record<string, OperatorSkin[]>;
+}> {
   const url = `${ARKNIGHTS_RESOURCE_BASE}/gamedata/excel/skin_table.json`;
   try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": "kalsite-operator-sync" },
-      signal: AbortSignal.timeout(25000),
-    });
-    if (!res.ok) return {};
+    const [res, enSkinNames] = await Promise.all([
+      fetch(url, {
+        headers: { "User-Agent": "kalsite-operator-sync" },
+        signal: AbortSignal.timeout(25000),
+      }),
+      fetchEnSkinNameMap(),
+    ]);
+    if (!res.ok) return { illustratorMap: {}, skinsMap: {} };
     const data = (await res.json()) as {
+      brandList?: Record<
+        string,
+        {
+          brandName?: string;
+          brandCapitalName?: string;
+          groupList?: Array<{ skinGroupId?: string }>;
+        }
+      >;
       charSkins?: Record<
         string,
         {
+          skinId?: string;
           charId?: string;
+          portraitId?: string;
+          dynIllustId?: string | null;
           displaySkin?: {
+            skinName?: string | null;
+            skinGroupId?: string | null;
+            skinGroupName?: string | null;
             drawerList?: string[] | null;
+            getTime?: number | null;
+            sortId?: number | null;
           } | null;
         }
       >;
     };
-    const map: Record<string, string> = {};
+
+    const groupToBrand: Record<string, string> = {};
+    for (const brand of Object.values(data.brandList ?? {})) {
+      const label = (brand.brandCapitalName || brand.brandName || "").trim();
+      if (!label) continue;
+      for (const g of brand.groupList ?? []) {
+        if (g?.skinGroupId) {
+          groupToBrand[g.skinGroupId] = label;
+        }
+      }
+    }
+
+    const illustratorMap: Record<string, string> = {};
+    const rawSkinsByChar: Record<
+      string,
+      Array<{ skin: OperatorSkin; sortKey: number }>
+    > = {};
+
     for (const [skinId, skin] of Object.entries(data.charSkins ?? {})) {
-      if (!skinId.endsWith("#1")) continue;
-      const charId = skin.charId || skinId.slice(0, -2);
+      const charId = skin.charId || skinId.split(/[@#]/)[0] || "";
+      if (!charId) continue;
+
       const drawers = (skin.displaySkin?.drawerList ?? [])
         .map((d) => d.trim())
         .filter(Boolean);
-      if (drawers.length > 0) {
-        map[charId] = drawers.join(", ").slice(0, 120);
+      const illustrator =
+        drawers.length > 0 ? drawers.join(", ").slice(0, 120) : null;
+
+      if (skinId.endsWith("#1") && !skinId.includes("@")) {
+        if (illustrator) {
+          illustratorMap[charId] = illustrator;
+        }
+        continue;
       }
+
+      if (!skinId.includes("@")) continue;
+      const rawPortrait = (skin.portraitId || "").trim();
+      if (!rawPortrait) continue;
+
+      const fileStem = rawPortrait.replace(/#/g, "_");
+      if (!/^char_[a-z0-9_+-]+$/i.test(fileStem)) continue;
+
+      const groupId = skin.displaySkin?.skinGroupId || "";
+      const brand =
+        (groupId && groupToBrand[groupId]) ||
+        skin.displaySkin?.skinGroupName?.trim() ||
+        null;
+      const name =
+        enSkinNames[skinId] ||
+        skin.displaySkin?.skinName?.trim() ||
+        skin.displaySkin?.skinGroupName?.trim() ||
+        skinId;
+
+      const entry: OperatorSkin = {
+        id: skinId,
+        name,
+        brand,
+        illustrator,
+        imageUrl: `/uploads/art/${fileStem}.png`,
+        avatarUrl: `/uploads/operators/${fileStem}.png`,
+        isDynamic: Boolean(skin.dynIllustId),
+      };
+
+      const sortKey =
+        typeof skin.displaySkin?.getTime === "number" &&
+          skin.displaySkin.getTime > 0
+          ? skin.displaySkin.getTime
+          : (skin.displaySkin?.sortId ?? 0);
+
+      if (!rawSkinsByChar[charId]) {
+        rawSkinsByChar[charId] = [];
+      }
+      rawSkinsByChar[charId]!.push({ skin: entry, sortKey });
     }
-    return map;
+
+    const skinsMap: Record<string, OperatorSkin[]> = {};
+    for (const [charId, items] of Object.entries(rawSkinsByChar)) {
+      items.sort((a, b) => a.sortKey - b.sortKey);
+      skinsMap[charId] = items.map((x) => x.skin);
+    }
+
+    return { illustratorMap, skinsMap };
   } catch (err) {
     console.warn("[operators:sync] skin_table fetch skipped:", err);
-    return {};
+    return { illustratorMap: {}, skinsMap: {} };
   }
 }
 
@@ -596,10 +730,81 @@ async function downloadFactionLogoToLocal(
   return null;
 }
 
+export async function ensureIconCached(
+  filename: string,
+): Promise<string | null> {
+  const isClass = /^class_[a-z]+\.png$/i.test(filename);
+  const isBranch = /^sub_[a-z0-9_]+_icon\.png$/i.test(filename);
+  if (!isClass && !isBranch) {
+    return null;
+  }
+
+  await mkdir(ICON_UPLOADS_DIR, { recursive: true });
+  const targetPath = join(ICON_UPLOADS_DIR, filename);
+
+  if (await fileExistsNonEmpty(targetPath)) {
+    return targetPath;
+  }
+
+  const subPath = isClass ? `classes/${filename}` : `ui/subclass/${filename}`;
+  for (const base of ARKNIGHTS_ICON_BASES) {
+    try {
+      const res = await fetch(`${base}/${subPath}`, {
+        headers: { "User-Agent": "kalsite-operator-sync" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      const bytes = await res.arrayBuffer();
+      if (bytes.byteLength === 0) continue;
+      await Bun.write(targetPath, bytes);
+      return targetPath;
+    } catch {
+      // try next mirror
+    }
+  }
+
+  return null;
+}
+
+async function downloadIconToLocal(
+  filename: string,
+  forceRedownload = false,
+): Promise<string | null> {
+  const isClass = /^class_[a-z]+\.png$/i.test(filename);
+  const isBranch = /^sub_[a-z0-9_]+_icon\.png$/i.test(filename);
+  if (!isClass && !isBranch) return null;
+
+  await mkdir(ICON_UPLOADS_DIR, { recursive: true });
+  const targetPath = join(ICON_UPLOADS_DIR, filename);
+
+  if (!forceRedownload && (await fileExistsNonEmpty(targetPath))) {
+    return `/uploads/icons/${filename}`;
+  }
+
+  const subPath = isClass ? `classes/${filename}` : `ui/subclass/${filename}`;
+  for (const base of ARKNIGHTS_ICON_BASES) {
+    try {
+      const res = await fetch(`${base}/${subPath}`, {
+        headers: { "User-Agent": "kalsite-operator-sync" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      const bytes = await res.arrayBuffer();
+      if (bytes.byteLength === 0) continue;
+      await Bun.write(targetPath, bytes);
+      return `/uploads/icons/${filename}`;
+    } catch {
+      // try next mirror
+    }
+  }
+
+  return null;
+}
+
 export async function ensureFullArtCached(
   filename: string,
 ): Promise<string | null> {
-  if (!/^char_[a-z0-9_]+_[12]\.png$/i.test(filename)) {
+  if (!/^char_[a-z0-9_+-]+\.png$/i.test(filename)) {
     return null;
   }
 
@@ -624,11 +829,42 @@ export async function ensureFullArtCached(
   }
 }
 
+export async function ensureOperatorAvatarCached(
+  filename: string,
+): Promise<string | null> {
+  if (!/^char_[a-z0-9_+-]+\.png$/i.test(filename)) {
+    return null;
+  }
+
+  await mkdir(OPERATOR_UPLOADS_DIR, { recursive: true });
+  const targetPath = join(OPERATOR_UPLOADS_DIR, filename);
+
+  if (await fileExistsNonEmpty(targetPath)) {
+    return targetPath;
+  }
+
+  try {
+    const res = await fetch(
+      `${ARKNIGHTS_RESOURCE_BASE}/avatar/ASSISTANT/${filename}`,
+      {
+        headers: { "User-Agent": "kalsite-operator-sync" },
+      },
+    );
+    if (!res.ok) return null;
+    const bytes = await res.arrayBuffer();
+    if (bytes.byteLength === 0) return null;
+    await Bun.write(targetPath, bytes);
+    return targetPath;
+  } catch {
+    return null;
+  }
+}
+
 async function downloadFullArtToLocal(
   filename: string,
   forceRedownload = false,
 ): Promise<"downloaded" | "skipped" | "failed"> {
-  if (!/^char_[a-z0-9_]+_[12]\.png$/i.test(filename)) {
+  if (!/^char_[a-z0-9_+-]+\.png$/i.test(filename)) {
     return "failed";
   }
 
@@ -690,15 +926,21 @@ async function runSyncAllOperatorFullArt(options?: {
     .select({
       e1ImageUrl: operators.e1ImageUrl,
       e2ImageUrl: operators.e2ImageUrl,
+      skins: operators.skins,
     })
     .from(operators)
     .where(eq(operators.isEnabled, true));
 
   const filenames: string[] = [];
   for (const row of rows) {
-    for (const url of [row.e1ImageUrl, row.e2ImageUrl]) {
+    const urls = [
+      row.e1ImageUrl,
+      row.e2ImageUrl,
+      ...(row.skins ?? []).map((s) => s.imageUrl),
+    ];
+    for (const url of urls) {
       if (!url) continue;
-      const match = url.match(/\/uploads\/art\/(char_[a-z0-9_]+_[12]\.png)$/i);
+      const match = url.match(/\/uploads\/art\/(char_[a-z0-9_+-]+\.png)$/i);
       if (match?.[1]) {
         filenames.push(match[1]);
       }
@@ -706,7 +948,7 @@ async function runSyncAllOperatorFullArt(options?: {
   }
 
   console.log(
-    `[operators:art] Syncing ${filenames.length} E1/E2 full art files into uploads/art/ (skipping cached)...`,
+    `[operators:art] Syncing ${filenames.length} E1/E2 & skin full art files into uploads/art/ (skipping cached)...`,
   );
 
   let downloaded = 0;
@@ -812,14 +1054,15 @@ async function runSyncOperatorsFromGitHub(options?: {
   const charTableUrl = `${ARKNIGHTS_RESOURCE_BASE}/gamedata/excel/character_table.json`;
   console.log(`[operators:sync] Fetching ${charTableUrl}...`);
 
-  const [res, handbookMetaMap, teamMap, illustratorMap] = await Promise.all([
+  const [res, handbookMetaMap, teamMap, skinTableData] = await Promise.all([
     fetch(charTableUrl, {
       headers: { "User-Agent": "kalsite-operator-sync" },
     }),
     fetchHandbookMetaMap(),
     fetchHandbookTeamMap(),
-    fetchDefaultIllustratorMap(),
+    fetchSkinTableData(),
   ]);
+  const { illustratorMap, skinsMap } = skinTableData;
   if (!res.ok) {
     throw new Error(
       `Failed to fetch character_table.json (${res.status} ${res.statusText})`,
@@ -837,6 +1080,38 @@ async function runSyncOperatorsFromGitHub(options?: {
   await mkdir(OPERATOR_UPLOADS_DIR, { recursive: true });
   await mkdir(FACTION_UPLOADS_DIR, { recursive: true });
   await mkdir(ART_UPLOADS_DIR, { recursive: true });
+  await mkdir(ICON_UPLOADS_DIR, { recursive: true });
+
+  const uniqueClasses = Array.from(
+    new Set(
+      playableEntries
+        .map(([, char]) => PROFESSION_MAP[char.profession]?.toLowerCase())
+        .filter((c): c is string => Boolean(c)),
+    ),
+  );
+  const uniqueSubProfs = Array.from(
+    new Set(
+      playableEntries
+        .map(([, char]) => char.subProfessionId?.trim().toLowerCase())
+        .filter((s): s is string => Boolean(s)),
+    ),
+  );
+
+  const classIconMap: Record<string, string> = {};
+  const branchIconMap: Record<string, string> = {};
+  await Promise.all([
+    ...uniqueClasses.map(async (cls) => {
+      const url = await downloadIconToLocal(`class_${cls}.png`, forceRedownload);
+      if (url) classIconMap[cls] = url;
+    }),
+    ...uniqueSubProfs.map(async (sub) => {
+      const url = await downloadIconToLocal(
+        `sub_${sub}_icon.png`,
+        forceRedownload,
+      );
+      if (url) branchIconMap[sub] = url;
+    }),
+  ]);
 
   const uniquePowerIds = Array.from(
     new Set(
@@ -919,7 +1194,7 @@ async function runSyncOperatorsFromGitHub(options?: {
         : null;
     const blockCount =
       typeof baseData?.blockCnt === "number" &&
-      Number.isFinite(baseData.blockCnt)
+        Number.isFinite(baseData.blockCnt)
         ? Math.round(baseData.blockCnt)
         : null;
     const hb = handbookMetaMap[charId];
@@ -936,6 +1211,11 @@ async function runSyncOperatorsFromGitHub(options?: {
         rarity,
         operatorClass: PROFESSION_MAP[char.profession]!,
         branch: resolveBranchName(char.subProfessionId).slice(0, 60),
+        classIconUrl:
+          classIconMap[PROFESSION_MAP[char.profession]!.toLowerCase()] ?? null,
+        branchIconUrl:
+          branchIconMap[char.subProfessionId?.trim().toLowerCase() ?? ""] ??
+          null,
         position,
         tags: tags.length > 0 ? tags : null,
         dpCost,
@@ -951,6 +1231,7 @@ async function runSyncOperatorsFromGitHub(options?: {
         imageUrl: `/uploads/operators/${filename}`,
         e1ImageUrl: `/uploads/art/${charId}_1.png`,
         e2ImageUrl: rarity >= 4 ? `/uploads/art/${charId}_2.png` : null,
+        skins: skinsMap[charId] ?? [],
         releaseOrder: hb?.releaseOrder ?? null,
         isEnabled: true,
       },
@@ -1014,6 +1295,8 @@ async function runSyncOperatorsFromGitHub(options?: {
           rarity: sql`excluded.rarity`,
           operatorClass: sql`excluded.class`,
           branch: sql`excluded.branch`,
+          classIconUrl: sql`COALESCE(excluded.class_icon_url, ${operators.classIconUrl})`,
+          branchIconUrl: sql`COALESCE(excluded.branch_icon_url, ${operators.branchIconUrl})`,
           position: sql`COALESCE(excluded.position, ${operators.position})`,
           tags: sql`COALESCE(excluded.tags, ${operators.tags})`,
           dpCost: sql`COALESCE(excluded.dp_cost, ${operators.dpCost})`,
@@ -1029,6 +1312,7 @@ async function runSyncOperatorsFromGitHub(options?: {
           imageUrl: sql`excluded.image_url`,
           e1ImageUrl: sql`COALESCE(excluded.e1_image_url, ${operators.e1ImageUrl})`,
           e2ImageUrl: sql`COALESCE(excluded.e2_image_url, ${operators.e2ImageUrl})`,
+          skins: sql`excluded.skins`,
           releaseOrder: sql`COALESCE(excluded.release_order, ${operators.releaseOrder})`,
           isEnabled: true,
         },

@@ -863,14 +863,18 @@ export async function ensureOperatorAvatarCached(
 async function downloadFullArtToLocal(
   filename: string,
   forceRedownload = false,
-): Promise<"downloaded" | "skipped" | "failed"> {
+): Promise<
+  | { status: "downloaded" }
+  | { status: "skipped" }
+  | { status: "failed"; reason: string }
+> {
   if (!/^char_[a-z0-9_+-]+\.png$/i.test(filename)) {
-    return "failed";
+    return { status: "failed", reason: "invalid filename" };
   }
 
   const targetPath = join(ART_UPLOADS_DIR, filename);
   if (!forceRedownload && (await fileExistsNonEmpty(targetPath))) {
-    return "skipped";
+    return { status: "skipped" };
   }
 
   try {
@@ -878,13 +882,18 @@ async function downloadFullArtToLocal(
       headers: { "User-Agent": "kalsite-operator-sync" },
       signal: AbortSignal.timeout(30000),
     });
-    if (!res.ok) return "failed";
+    if (!res.ok) {
+      return { status: "failed", reason: `HTTP ${res.status}` };
+    }
     const bytes = await res.arrayBuffer();
-    if (bytes.byteLength === 0) return "failed";
+    if (bytes.byteLength === 0) {
+      return { status: "failed", reason: "empty response" };
+    }
     await Bun.write(targetPath, bytes);
-    return "downloaded";
-  } catch {
-    return "failed";
+    return { status: "downloaded" };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { status: "failed", reason: message };
   }
 }
 
@@ -893,6 +902,7 @@ export interface FullArtSyncSummary {
   downloaded: number;
   skipped: number;
   failed: number;
+  failedItems: Array<{ filename: string; reason: string }>;
   durationMs: number;
 }
 
@@ -954,16 +964,24 @@ async function runSyncAllOperatorFullArt(options?: {
   let downloaded = 0;
   let skipped = 0;
   let failed = 0;
+  const failedItems: Array<{ filename: string; reason: string }> = [];
 
   for (let i = 0; i < filenames.length; i += concurrency) {
     const chunk = filenames.slice(i, i + concurrency);
     const results = await Promise.all(
-      chunk.map((fn) => downloadFullArtToLocal(fn, forceRedownload)),
+      chunk.map(async (fn) => ({
+        filename: fn,
+        result: await downloadFullArtToLocal(fn, forceRedownload),
+      })),
     );
-    for (const r of results) {
-      if (r === "downloaded") downloaded++;
-      else if (r === "skipped") skipped++;
-      else failed++;
+    for (const { filename, result } of results) {
+      if (result.status === "downloaded") downloaded++;
+      else if (result.status === "skipped") skipped++;
+      else {
+        failed++;
+        failedItems.push({ filename, reason: result.reason });
+        console.warn(`[operators:art] Failed: ${filename} (${result.reason})`);
+      }
     }
 
     const done = Math.min(i + chunk.length, filenames.length);
@@ -979,12 +997,25 @@ async function runSyncAllOperatorFullArt(options?: {
     downloaded,
     skipped,
     failed,
+    failedItems,
     durationMs: Date.now() - startedAt,
   };
 
   console.log(
     `[operators:art] Done in ${summary.durationMs}ms: ${summary.downloaded} downloaded, ${summary.skipped} cached, ${summary.failed} failed.`,
   );
+  if (failedItems.length > 0) {
+    console.warn(
+      `[operators:art] Failed files (${failedItems.length}):\n` +
+      failedItems.map((f) => `  - ${f.filename} (${f.reason})`).join("\n"),
+    );
+  }
+  if (failedItems.length > 0) {
+    console.warn(
+      `[operators:art] Failed files (${failedItems.length}):\n` +
+      failedItems.map((f) => `  - ${f.filename} (${f.reason})`).join("\n"),
+    );
+  }
 
   return summary;
 }
